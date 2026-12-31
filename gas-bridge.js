@@ -210,9 +210,32 @@
     }
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', attachApiHealthFooter);
-  } else {
+  // Pre-warm diam-diam saat halaman Login dibuka agar container Apps Script & CacheService
+  // sudah "bangun" ketika user selesai mengetik username/password!
+  function prewarmGasBackend() {
+    try {
+      const hasSession = Boolean(localStorage.getItem('recruitmpn_auth_v3'));
+      if (hasSession) return; // Jika sudah login, loadInitialData() langsung memanggil API
+      const cfg = getActiveConfig();
+      if (!isValidGasUrl(cfg.GAS_API_URL)) return;
+      const sep = cfg.GAS_API_URL.includes('?') ? '&' : '?';
+      fetch(cfg.GAS_API_URL + sep + 'api=warmup', {
+        method: 'GET',
+        redirect: 'follow',
+        credentials: 'omit',
+        keepalive: true
+      }).catch(() => {});
+    } catch (_) {}
+  }
+
+  function onBridgeReady() {
     attachApiHealthFooter();
+    setTimeout(prewarmGasBackend, 150);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', onBridgeReady);
+  } else {
+    onBridgeReady();
   }
 })();

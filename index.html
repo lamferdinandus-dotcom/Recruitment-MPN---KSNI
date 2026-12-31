@@ -5174,7 +5174,26 @@ function countWorkingDays(startDate, endDate, holidaySet) {
 
 function recomputeAllLocalDerived() {
   const hSet = getHolidaySet();
-  const today = parseIso(todayIso());
+  const todayStr = todayIso();
+  const today = parseIso(todayStr);
+  const addWdCache = {};
+  const cntWdCache = {};
+  const addWdCached = (startIso, startDate, days) => {
+    const key = startIso + '|' + days;
+    if (addWdCache[key]) return addWdCache[key];
+    const td = addWorkingDays(startDate, days, hSet);
+    const out = { iso: toIso(td), month: MONTHS_EN[td.getMonth()] };
+    addWdCache[key] = out;
+    return out;
+  };
+  const cntWdCached = (startIso, startDate, endIso, endDate) => {
+    const key = startIso + '|' + endIso;
+    if (cntWdCache[key] !== undefined) return cntWdCache[key];
+    const val = Math.max(0, countWorkingDays(startDate, endDate, hSet));
+    cntWdCache[key] = val;
+    return val;
+  };
+
   const gMap = {};
   state.records.forEach(r => {
     if (!gMap[r.mpn]) gMap[r.mpn] = { active: 0, closed: 0 };
@@ -5204,7 +5223,9 @@ function recomputeAllLocalDerived() {
 
     // Aturan SLA: Jika pernah HOLD/CANCEL lalu dibuka kembali (dateEndHold terisi),
     // argo SLA & Target Date dihitung ulang dari 0 mulai tanggal Open Hold / Open Cancel.
-    const slaStart = (hEnd && (!app || hEnd >= app)) ? hEnd : app;
+    const useHoldEnd = Boolean(hEnd && (!app || hEnd >= app));
+    const slaStart = useHoldEnd ? hEnd : app;
+    const slaStartIso = useHoldEnd ? String(r.dateEndHold || '') : String(r.dateApproved || '');
 
     const g = gMap[r.mpn] || { active: 1, closed: 0 };
     if (r.mpnStatus === 'CANCEL' || r.mpnStatus === 'WAITING APPROVAL') {
@@ -5223,23 +5244,25 @@ function recomputeAllLocalDerived() {
       r.slaCompliance = 'Belum Berjalan / Hold / Cancel';
     } else {
       if (slaStart) {
-        const td = addWorkingDays(slaStart, targetWd, hSet);
-        r.targetDate = toIso(td);
-        r.targetMonth = MONTHS_EN[td.getMonth()];
+        const td = addWdCached(slaStartIso, slaStart, targetWd);
+        r.targetDate = td.iso;
+        r.targetMonth = td.month;
       } else {
         r.targetDate = '';
         r.targetMonth = '';
       }
 
       if (r.mpnStatus === 'CLOSE') {
-        r.sla = slaStart ? Math.max(0, countWorkingDays(slaStart, fulf || today, hSet)) : 0;
+        const endDate = fulf || today;
+        const endIso = fulf ? String(r.fulfilledDate || '') : todayStr;
+        r.sla = slaStart ? cntWdCached(slaStartIso, slaStart, endIso, endDate) : 0;
         const ok = r.sla <= targetWd;
         r.otif = ok ? 'ON TIME' : 'OVERDUE';
         r.inFull = (ok && g.active > 0 && g.closed >= g.active) ? 'IN FULL' : 'NOT IN FULL';
         r.slaCompliance = ok ? 'Sesuai SLA' : 'Tidak Sesuai SLA';
       } else {
         // OPEN
-        r.sla = slaStart ? Math.max(0, countWorkingDays(slaStart, today, hSet)) : 0;
+        r.sla = slaStart ? cntWdCached(slaStartIso, slaStart, todayStr, today) : 0;
         const ok = r.sla <= targetWd;
         r.otif = ok ? 'ON TIME' : 'OVERDUE';
         r.inFull = (g.active > 0 && g.closed >= g.active) ? 'IN FULL' : 'NOT IN FULL';
